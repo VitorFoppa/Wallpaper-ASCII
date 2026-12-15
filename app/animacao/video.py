@@ -28,6 +28,9 @@ DURACAO_ALTA = 2.0
 DURACAO_TRANSICAO = 1.2
 DURACAO_BOOT = 1.0
 
+# Duração do encerramento gradual.
+DURACAO_FADE_OUT = 1.5
+
 # Intensidade visual das interferências.
 DESLOCAMENTO_GLITCH = 24
 DESLOCAMENTO_RGB = 5
@@ -75,6 +78,21 @@ def suavizar_transicao(valor):
     """Suaviza o início e o fim da transição."""
 
     return valor * valor * (3 - 2 * valor)
+
+
+def calcular_intensidade_transicao(progresso):
+    """
+    Calcula uma intensidade que cresce até o meio
+    da transição e diminui progressivamente no final.
+
+    A curva suavizada evita mudanças bruscas nos efeitos.
+    """
+
+    progresso = limitar(progresso, 0, 1)
+
+    intensidade = 1 - abs(2 * progresso - 1)
+
+    return suavizar_transicao(intensidade)
 
 
 def deslocar_sem_repetir(imagem, deslocamento_x=0, deslocamento_y=0):
@@ -203,6 +221,7 @@ def adicionar_boot_sequence(processo, imagem):
         processo.stdin.write(
             quadro.tobytes()
         )
+
     return quadro
 
 
@@ -422,9 +441,14 @@ def aplicar_glitch_rgb_colorido(imagem, gerador, intensidade=1.0):
             max(0, altura - altura_faixa)
         )
 
+        deslocamento_maximo = max(
+            1,
+            round(14 * intensidade)
+        )
+
         deslocamento = gerador.randint(
-            3,
-            max(3, round(14 * intensidade))
+            1,
+            deslocamento_maximo
         )
 
         if gerador.random() < 0.5:
@@ -475,9 +499,16 @@ def aplicar_glitch_horizontal(imagem, gerador, intensidade=1.0):
     largura, altura = imagem.size
     resultado = imagem.copy()
 
-    quantidade = max(
+    quantidade = round(
+        QUANTIDADE_FAIXAS * intensidade
+    )
+
+    if quantidade <= 0:
+        return imagem
+
+    deslocamento_maximo = max(
         1,
-        round(QUANTIDADE_FAIXAS * intensidade)
+        round(DESLOCAMENTO_GLITCH * intensidade)
     )
 
     for _ in range(quantidade):
@@ -490,8 +521,8 @@ def aplicar_glitch_horizontal(imagem, gerador, intensidade=1.0):
         )
 
         deslocamento = gerador.randint(
-            -DESLOCAMENTO_GLITCH,
-            DESLOCAMENTO_GLITCH
+            -deslocamento_maximo,
+            deslocamento_maximo
         )
 
         faixa = imagem.crop((
@@ -572,8 +603,8 @@ def aplicar_fragmentacao(
     """
     Reconstrói a imagem com fragmentos orgânicos.
 
-    As posições e os momentos de aparição permanecem
-    constantes durante toda a transição.
+    Os fragmentos aparecem progressivamente e suas
+    posições permanecem constantes durante a transição.
     """
 
     progresso = limitar(progresso, 0, 1)
@@ -636,22 +667,15 @@ def aplicar_linhas_reconstrucao(imagem, progresso, indice_frame):
     """
     Cria linhas horizontais de reconstrução que percorrem
     a imagem durante as transições.
-
-    Utiliza ciano e magenta com transparência para não
-    esconder os detalhes da imagem ASCII.
     """
 
-    intensidade = max(
-        0,
-        1 - abs(2 * progresso - 1)
-    )
+    intensidade = calcular_intensidade_transicao(progresso)
 
     if intensidade <= 0:
         return imagem
 
     largura, altura = imagem.size
 
-    # Camada transparente para desenhar as interferências.
     camada = Image.new(
         "RGBA",
         imagem.size,
@@ -660,7 +684,6 @@ def aplicar_linhas_reconstrucao(imagem, progresso, indice_frame):
 
     desenho = ImageDraw.Draw(camada)
 
-    # Linha principal que percorre verticalmente a imagem.
     posicao_y = (indice_frame * 31) % altura
 
     transparencia = round(75 * intensidade)
@@ -671,7 +694,6 @@ def aplicar_linhas_reconstrucao(imagem, progresso, indice_frame):
         width=1
     )
 
-    # Pequenos segmentos secundários.
     deslocamento = (indice_frame * 13) % largura
 
     desenho.line(
@@ -696,7 +718,6 @@ def aplicar_linhas_reconstrucao(imagem, progresso, indice_frame):
         width=1
     )
 
-    # Combina as linhas com a imagem original.
     base = imagem.convert("RGBA")
 
     resultado = Image.alpha_composite(
@@ -705,7 +726,6 @@ def aplicar_linhas_reconstrucao(imagem, progresso, indice_frame):
     )
 
     return resultado.convert("RGB")
-
 
 
 # ==========================================================
@@ -730,18 +750,17 @@ def criar_frame_transicao(
         progresso_suave
     )
 
+    # Intensidade central dos efeitos.
+    intensidade_glitch = calcular_intensidade_transicao(
+        progresso
+    )
+
     # Fragmentação orgânica.
     quadro = aplicar_fragmentacao(
         quadro,
         imagem_final,
         progresso_suave,
         fragmentos
-    )
-
-    # Intensidade dos glitches concentrada no meio.
-    intensidade_glitch = max(
-        0,
-        1 - abs(2 * progresso - 1)
     )
 
     # Interferência horizontal.
@@ -758,13 +777,9 @@ def criar_frame_transicao(
         intensidade=intensidade_glitch
     )
 
-    # Aberração cromática.
-    intensidade_rgb = 1.0 - abs(
-        progresso - 0.5
-    )
-
+    # Aberração cromática sincronizada.
     deslocamento = round(
-        DESLOCAMENTO_RGB * intensidade_rgb
+        DESLOCAMENTO_RGB * intensidade_glitch
     )
 
     quadro = aplicar_aberracao_animada(
@@ -779,20 +794,76 @@ def criar_frame_transicao(
         indice_frame
     )
 
-    # Flashes ocasionais.
-    if indice_frame % 7 == 0:
-        quadro = aplicar_flash(
-            quadro,
-            intensidade=0.16
+    # Flashes concentrados no centro da transição.
+    # A intensidade também varia conforme o progresso.
+    if (
+        indice_frame % 7 == 0
+        and intensidade_glitch > 0.25
+    ):
+
+        intensidade_flash = (
+            0.16 * intensidade_glitch
         )
 
-    # Pequena queda de luminosidade.
-    if indice_frame % 11 == 0:
+        quadro = aplicar_flash(
+            quadro,
+            intensidade=intensidade_flash
+        )
+
+    # Queda de luminosidade sincronizada.
+    # O efeito desaparece junto com os glitches.
+    if (
+        indice_frame % 11 == 0
+        and intensidade_glitch > 0.35
+    ):
+
+        intensidade_escurecimento = (
+            1 - 0.35 * intensidade_glitch
+        )
+
         quadro = ImageEnhance.Brightness(
             quadro
-        ).enhance(0.65)
+        ).enhance(intensidade_escurecimento)
 
     return quadro
+
+
+# ==========================================================
+# ENCERRAMENTO DO VÍDEO
+# ==========================================================
+
+def adicionar_fade_out(processo, imagem):
+    """
+    Finaliza o wallpaper com um escurecimento gradual.
+
+    A imagem permanece reconhecível no início e desaparece
+    progressivamente até atingir o preto completo.
+    """
+
+    quantidade_frames = round(
+        DURACAO_FADE_OUT * FPS
+    )
+
+    imagem = imagem.convert("RGB")
+
+    print("Aplicando encerramento gradual...")
+
+    for frame_atual in range(quantidade_frames):
+
+        progresso = (
+            frame_atual + 1
+        ) / quantidade_frames
+
+        # Curva suave de escurecimento.
+        intensidade = 1 - suavizar_transicao(progresso)
+
+        quadro = ImageEnhance.Brightness(
+            imagem
+        ).enhance(intensidade)
+
+        processo.stdin.write(
+            quadro.tobytes()
+        )
 
 
 # ==========================================================
@@ -900,11 +971,13 @@ def adicionar_transicao(
             espacamento=4
         )
 
+        intensidade_glitch = calcular_intensidade_transicao(
+            progresso
+        )
+
         intensidade_ruido = (
             0.012
-            + 0.018 * (
-                1 - abs(2 * progresso - 1)
-            )
+            + 0.018 * intensidade_glitch
         )
 
         imagem_frame = aplicar_ruido_digital(
@@ -931,7 +1004,7 @@ def adicionar_transicao(
 def gerar_video(niveis, caminho_saida):
     """
     Gera o wallpaper ASCII com progressão de resolução,
-    transições animadas e interface HUD cyberpunk.
+    transições animadas, HUD e encerramento gradual.
     """
 
     if shutil.which("ffmpeg") is None:
@@ -991,14 +1064,14 @@ def gerar_video(niveis, caminho_saida):
 
     try:
 
-        print("[1/7] Inicialização do sistema...")
+        print("[1/8] Inicialização do sistema...")
 
         quadro_boot = adicionar_boot_sequence(
             processo,
             imagem_baixa
         )
 
-        print("[2/7] Transição: BOOT > LOW...")
+        print("[2/8] Transição: BOOT > LOW...")
 
         adicionar_transicao(
             processo,
@@ -1008,7 +1081,7 @@ def gerar_video(niveis, caminho_saida):
             seed=50
         )
 
-        print("[3/7] Imagem em baixa resolução...")
+        print("[3/8] Imagem em baixa resolução...")
 
         adicionar_imagem_fixa(
             processo,
@@ -1017,7 +1090,7 @@ def gerar_video(niveis, caminho_saida):
             etapa="LOW RESOLUTION"
         )
 
-        print("[4/7] Transição com glitch...")
+        print("[4/8] Transição com glitch...")
 
         adicionar_transicao(
             processo,
@@ -1027,7 +1100,7 @@ def gerar_video(niveis, caminho_saida):
             seed=100
         )
 
-        print("[5/7] Imagem em resolução intermediária...")
+        print("[5/8] Imagem em resolução intermediária...")
 
         adicionar_imagem_fixa(
             processo,
@@ -1036,7 +1109,7 @@ def gerar_video(niveis, caminho_saida):
             etapa="MID RESOLUTION"
         )
 
-        print("[6/7] Segunda transição com glitch...")
+        print("[6/8] Segunda transição com glitch...")
 
         adicionar_transicao(
             processo,
@@ -1046,13 +1119,20 @@ def gerar_video(niveis, caminho_saida):
             seed=200
         )
 
-        print("[7/7] Imagem em alta resolução...")
+        print("[7/8] Imagem em alta resolução...")
 
         adicionar_imagem_fixa(
             processo,
             imagem_alta,
             DURACAO_ALTA,
             etapa="HIGH RESOLUTION"
+        )
+
+        print("[8/8] Encerramento gradual...")
+
+        adicionar_fade_out(
+            processo,
+            imagem_alta
         )
 
     except Exception:
