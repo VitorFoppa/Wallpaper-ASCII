@@ -2,6 +2,7 @@
 import random
 import shutil
 import subprocess
+import math
 from pathlib import Path
 
 from PIL import (
@@ -9,9 +10,9 @@ from PIL import (
     ImageChops,
     ImageDraw,
     ImageEnhance,
-    ImageFont
+    ImageFont,
+    ImageOps
 )
-
 
 # ==========================================================
 # CONFIGURAÇÕES DO VÍDEO
@@ -154,6 +155,52 @@ def adicionar_scanlines(imagem, intensidade=0.12, espacamento=4):
         resultado,
         mascara
     )
+
+
+def aplicar_ruido_digital(imagem, intensidade=0.02):
+    """
+    Adiciona ruído digital sutil e variável.
+
+    A textura é gerada em resolução reduzida para
+    diminuir o custo de processamento.
+
+    A intensidade controla quanto o ruído interfere
+    nas cores originais da imagem.
+    """
+
+    if intensidade <= 0:
+        return imagem
+
+    largura, altura = imagem.size
+
+    # Reduz a resolução da textura para economizar memória.
+    tamanho_ruido = (
+        max(1, largura // 2),
+        max(1, altura // 2)
+    )
+
+    ruido = Image.effect_noise(
+        tamanho_ruido,
+        28
+    )
+
+    # Normaliza a distribuição dos tons.
+    ruido = ImageOps.autocontrast(ruido)
+
+    # Amplia a textura até a resolução do vídeo.
+    ruido = ruido.resize(
+        imagem.size,
+        Image.Resampling.NEAREST
+    )
+
+    ruido = ruido.convert("RGB")
+
+    return Image.blend(
+        imagem,
+        ruido,
+        limitar(intensidade, 0, 0.05)
+    )
+
 
 
 # ==========================================================
@@ -491,6 +538,19 @@ def adicionar_imagem_fixa(
             espacamento=4
         )
 
+        # Ruído digital quase imperceptível.
+        intensidade_ruido = (
+            0.006
+            + 0.004 * (
+                0.5 + 0.5 * math.sin(frame_atual * 0.18)
+            )
+        )
+
+        quadro = aplicar_ruido_digital(
+            quadro,
+            intensidade=intensidade_ruido
+        )
+
         quadro = adicionar_hud(
             quadro,
             etapa=etapa,
@@ -544,6 +604,19 @@ def adicionar_transicao(
             imagem_frame,
             intensidade=0.12,
             espacamento=4
+        )
+
+        # Ruído aumenta conforme a interferência da transição.
+        intensidade_ruido = (
+            0.012
+            + 0.018 * (
+                1 - abs(2 * progresso - 1)
+            )
+        )
+
+        imagem_frame = aplicar_ruido_digital(
+            imagem_frame,
+            intensidade=intensidade_ruido
         )
 
         imagem_frame = adicionar_hud(
