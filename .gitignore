@@ -228,3 +228,5 @@ __marimo__/
 *.PNG 
 *.JPG 
 *.mp4
+
+backups/
