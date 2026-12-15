@@ -43,6 +43,8 @@ COR_MAGENTA = (255, 35, 180)
 COR_TEXTO = (170, 225, 235)
 COR_SECUNDARIA = (90, 145, 160)
 
+DURACAO_BOOT = 1.0
+
 
 # ==========================================================
 # FONTE DO HUD
@@ -122,6 +124,95 @@ def deslocar_sem_repetir(imagem, deslocamento_x=0, deslocamento_y=0):
     )
 
     return resultado
+
+
+def adicionar_boot_sequence(processo, imagem):
+    """
+    Cria uma inicialização curta do sistema.
+
+    A imagem começa escurecida e a barra inferior
+    é preenchida progressivamente.
+    """
+
+    quantidade_frames = round(DURACAO_BOOT * FPS)
+
+    imagem = imagem.convert("RGB")
+
+    # Base escurecida para simular a inicialização.
+    base = ImageEnhance.Brightness(
+        imagem
+    ).enhance(0.30)
+
+    print("Inicializando sistema visual...")
+
+    for frame_atual in range(quantidade_frames):
+
+        progresso = (
+            frame_atual + 1
+        ) / quantidade_frames
+
+        quadro = base.copy()
+        desenho = ImageDraw.Draw(quadro)
+
+        # Intensidade gradual do texto.
+        intensidade = round(
+            90 + 90 * progresso
+        )
+
+        cor_texto = (
+            0,
+            intensidade,
+            min(255, intensidade + 35)
+        )
+
+        # Identificação discreta.
+        desenho.text(
+            (30, 30),
+            "SYSTEM INITIALIZING",
+            font=FONTE_SECUNDARIA,
+            fill=cor_texto
+        )
+
+        # Pequena barra inferior.
+        margem = 30
+        largura_barra = LARGURA - 2 * margem
+        barra_y = ALTURA - 5
+
+        desenho.rectangle(
+            (
+                margem,
+                barra_y,
+                margem + largura_barra,
+                barra_y + 1
+            ),
+            fill=(25, 40, 46)
+        )
+
+        largura_progresso = round(
+            largura_barra * progresso
+        )
+
+        desenho.rectangle(
+            (
+                margem,
+                barra_y,
+                margem + largura_progresso,
+                barra_y + 1
+            ),
+            fill=(0, 185, 205)
+        )
+
+        # Textura CRT discreta.
+        quadro = adicionar_scanlines(
+            quadro,
+            intensidade=0.08,
+            espacamento=4
+        )
+
+        processo.stdin.write(
+            quadro.tobytes()
+        )
+
 
 
 def adicionar_scanlines(imagem, intensidade=0.12, espacamento=4):
@@ -698,7 +789,14 @@ def gerar_video(niveis, caminho_saida):
 
     try:
 
-        print("[1/5] Imagem em baixa resolução...")
+        print("[1/6] Inicialização do sistema...")
+
+        adicionar_boot_sequence(
+            processo,
+            imagem_baixa
+        )
+
+        print("[2/6] Imagem em baixa resolução...")
 
         adicionar_imagem_fixa(
             processo,
@@ -707,7 +805,7 @@ def gerar_video(niveis, caminho_saida):
             etapa="LOW RESOLUTION"
         )
 
-        print("[2/5] Transição com glitch...")
+        print("[3/6] Transição com glitch...")
 
         adicionar_transicao(
             processo,
@@ -717,7 +815,7 @@ def gerar_video(niveis, caminho_saida):
             seed=100
         )
 
-        print("[3/5] Imagem em resolução intermediária...")
+        print("[4/6] Imagem em resolução intermediária...")
 
         adicionar_imagem_fixa(
             processo,
@@ -726,7 +824,7 @@ def gerar_video(niveis, caminho_saida):
             etapa="MID RESOLUTION"
         )
 
-        print("[4/5] Segunda transição com glitch...")
+        print("[5/6] Segunda transição com glitch...")
 
         adicionar_transicao(
             processo,
@@ -736,7 +834,7 @@ def gerar_video(niveis, caminho_saida):
             seed=200
         )
 
-        print("[5/5] Imagem em alta resolução...")
+        print("[6/6] Imagem em alta resolução...")
 
         adicionar_imagem_fixa(
             processo,
