@@ -8,7 +8,8 @@ from PIL import (
     Image,
     ImageChops,
     ImageDraw,
-    ImageEnhance
+    ImageEnhance,
+    ImageFont
 )
 
 
@@ -31,6 +32,38 @@ DESLOCAMENTO_RGB = 5
 
 # Quantidade de linhas de interferência.
 QUANTIDADE_FAIXAS = 9
+
+# Configurações do HUD.
+HUD_ATIVO = True
+HUD_MARGEM = 32
+
+COR_CIANO = (0, 230, 255)
+COR_MAGENTA = (255, 35, 180)
+COR_TEXTO = (170, 225, 235)
+COR_SECUNDARIA = (90, 145, 160)
+
+
+# ==========================================================
+# FONTE DO HUD
+# ==========================================================
+
+def carregar_fonte(tamanho):
+    """Carrega uma fonte monoespaçada para o HUD."""
+
+    caminhos = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationMono-Regular.ttf"
+    ]
+
+    for caminho in caminhos:
+        if Path(caminho).exists():
+            return ImageFont.truetype(caminho, tamanho)
+
+    return ImageFont.load_default()
+
+
+FONTE_PRINCIPAL = carregar_fonte(15)
+FONTE_SECUNDARIA = carregar_fonte(11)
 
 
 # ==========================================================
@@ -91,9 +124,7 @@ def deslocar_sem_repetir(imagem, deslocamento_x=0, deslocamento_y=0):
 
 
 def adicionar_scanlines(imagem, intensidade=0.12, espacamento=4):
-    """
-    Aplica linhas CRT discretas durante a animação.
-    """
+    """Aplica linhas CRT discretas durante a animação."""
 
     resultado = imagem.copy()
 
@@ -123,6 +154,87 @@ def adicionar_scanlines(imagem, intensidade=0.12, espacamento=4):
         resultado,
         mascara
     )
+
+
+# ==========================================================
+# HUD CYBERPUNK
+# ==========================================================
+
+
+def adicionar_hud(imagem, etapa, progresso=1.0, frame=0):
+    """
+    HUD minimalista:
+    - Indicador discreto no canto superior esquerdo.
+    - Barra fina de progresso próxima à borda inferior.
+    """
+
+    if not HUD_ATIVO:
+        return imagem
+
+    resultado = imagem.copy()
+    desenho = ImageDraw.Draw(resultado)
+
+    margem = 30
+
+    # ------------------------------------------------------
+    # INDICADOR DE SISTEMA
+    # ------------------------------------------------------
+
+    desenho.ellipse(
+        (margem, margem, margem + 5, margem + 5),
+        fill=(0, 180, 195)
+    )
+
+    desenho.text(
+        (margem + 12, margem - 5),
+        "SYSTEM ONLINE",
+        font=FONTE_SECUNDARIA,
+        fill=(105, 155, 165)
+    )
+
+    # ------------------------------------------------------
+    # BARRA DE PROGRESSO
+    # ------------------------------------------------------
+
+    # Aparece somente durante as transições.
+    if ">" in etapa:
+
+        progresso = limitar(progresso, 0, 1)
+
+        largura_barra = LARGURA - (2 * margem)
+
+        # Posição próxima à borda inferior.
+        barra_y = ALTURA - 5
+
+        # Fundo quase imperceptível.
+        desenho.rectangle(
+            (
+                margem,
+                barra_y,
+                margem + largura_barra,
+                barra_y + 1
+            ),
+            fill=(30, 45, 52)
+        )
+
+        largura_progresso = round(
+            largura_barra * progresso
+        )
+
+        if largura_progresso > 0:
+
+            desenho.rectangle(
+                (
+                    margem,
+                    barra_y,
+                    margem + largura_progresso,
+                    barra_y + 1
+                ),
+                fill=(0, 185, 205)
+            )
+
+    return resultado
+
 
 
 # ==========================================================
@@ -164,11 +276,7 @@ def aplicar_aberracao_animada(imagem, deslocamento):
 
 
 def aplicar_glitch_horizontal(imagem, gerador, intensidade=1.0):
-    """
-    Cria interferências horizontais aleatórias.
-
-    Cada faixa recebe um deslocamento diferente.
-    """
+    """Cria interferências horizontais aleatórias."""
 
     largura, altura = imagem.size
 
@@ -227,8 +335,13 @@ def aplicar_fragmentacao(imagem, destino, progresso, gerador):
 
     tamanho_bloco = 48
 
-    quantidade_colunas = (largura + tamanho_bloco - 1) // tamanho_bloco
-    quantidade_linhas = (altura + tamanho_bloco - 1) // tamanho_bloco
+    quantidade_colunas = (
+        largura + tamanho_bloco - 1
+    ) // tamanho_bloco
+
+    quantidade_linhas = (
+        altura + tamanho_bloco - 1
+    ) // tamanho_bloco
 
     for linha in range(quantidade_linhas):
 
@@ -240,8 +353,6 @@ def aplicar_fragmentacao(imagem, destino, progresso, gerador):
             x2 = min(x + tamanho_bloco, largura)
             y2 = min(y + tamanho_bloco, altura)
 
-            # A probabilidade de reconstrução aumenta
-            # conforme a transição avança.
             probabilidade = limitar(
                 progresso + gerador.uniform(-0.25, 0.25),
                 0,
@@ -266,9 +377,7 @@ def aplicar_fragmentacao(imagem, destino, progresso, gerador):
 
 
 def aplicar_flash(imagem, intensidade):
-    """
-    Aplica um flash branco de interferência.
-    """
+    """Aplica um flash branco de interferência."""
 
     intensidade = limitar(
         intensidade,
@@ -299,20 +408,16 @@ def criar_frame_transicao(
     indice_frame,
     gerador
 ):
-    """
-    Cria um quadro individual da transição cyberpunk.
-    """
+    """Cria um quadro individual da transição cyberpunk."""
 
     progresso_suave = suavizar_transicao(progresso)
 
-    # Base da transição.
     quadro = Image.blend(
         imagem_inicial,
         imagem_final,
         progresso_suave
     )
 
-    # Reconstrução fragmentada.
     quadro = aplicar_fragmentacao(
         quadro,
         imagem_final,
@@ -320,7 +425,6 @@ def criar_frame_transicao(
         gerador
     )
 
-    # Interferências horizontais.
     intensidade_glitch = 1.0 - abs(
         progresso - 0.5
     )
@@ -331,7 +435,6 @@ def criar_frame_transicao(
         intensidade=intensidade_glitch
     )
 
-    # Separação RGB mais intensa no meio da transição.
     intensidade_rgb = 1.0 - abs(
         progresso - 0.5
     )
@@ -345,14 +448,12 @@ def criar_frame_transicao(
         deslocamento
     )
 
-    # Pequenos flashes durante a interferência.
     if indice_frame % 7 == 0:
         quadro = aplicar_flash(
             quadro,
             intensidade=0.16
         )
 
-    # Escurecimento momentâneo de alguns quadros.
     if indice_frame % 11 == 0:
         quadro = ImageEnhance.Brightness(
             quadro
@@ -365,35 +466,53 @@ def criar_frame_transicao(
 # GERAÇÃO DOS FRAMES
 # ==========================================================
 
-def adicionar_imagem_fixa(processo, imagem, duracao):
+def adicionar_imagem_fixa(
+    processo,
+    imagem,
+    duracao,
+    etapa
+):
     """
     Mantém a imagem durante determinado período,
-    com uma textura CRT discreta.
+    com textura CRT e HUD.
     """
 
     quantidade_frames = round(duracao * FPS)
 
     imagem = imagem.convert("RGB")
 
-    frame = adicionar_scanlines(
-        imagem,
-        intensidade=0.10,
-        espacamento=4
-    ).tobytes()
+    print(f"  Aplicando HUD: {etapa}")
 
-    for _ in range(quantidade_frames):
-        processo.stdin.write(frame)
+    for frame_atual in range(quantidade_frames):
+
+        quadro = adicionar_scanlines(
+            imagem,
+            intensidade=0.10,
+            espacamento=4
+        )
+
+        quadro = adicionar_hud(
+            quadro,
+            etapa=etapa,
+            progresso=1.0,
+            frame=frame_atual
+        )
+
+        processo.stdin.write(
+            quadro.tobytes()
+        )
 
 
 def adicionar_transicao(
     processo,
     imagem_inicial,
     imagem_final,
+    etapa,
     seed=42
 ):
     """
     Cria uma transição cyberpunk com fragmentação,
-    glitch horizontal, aberração RGB e flashes.
+    glitch horizontal, aberração RGB, flashes e HUD.
     """
 
     quantidade_frames = round(
@@ -427,6 +546,13 @@ def adicionar_transicao(
             espacamento=4
         )
 
+        imagem_frame = adicionar_hud(
+            imagem_frame,
+            etapa=etapa,
+            progresso=progresso,
+            frame=frame_atual
+        )
+
         processo.stdin.write(
             imagem_frame.tobytes()
         )
@@ -438,8 +564,8 @@ def adicionar_transicao(
 
 def gerar_video(niveis, caminho_saida):
     """
-    Gera o wallpaper ASCII com progressão de resolução
-    e transições animadas de estilo cyberpunk.
+    Gera o wallpaper ASCII com progressão de resolução,
+    transições animadas e interface HUD cyberpunk.
     """
 
     if shutil.which("ffmpeg") is None:
@@ -504,7 +630,8 @@ def gerar_video(niveis, caminho_saida):
         adicionar_imagem_fixa(
             processo,
             imagem_baixa,
-            DURACAO_BAIXA
+            DURACAO_BAIXA,
+            etapa="LOW RESOLUTION"
         )
 
         print("[2/5] Transição com glitch...")
@@ -513,6 +640,7 @@ def gerar_video(niveis, caminho_saida):
             processo,
             imagem_baixa,
             imagem_intermediaria,
+            etapa="LOW > MID",
             seed=100
         )
 
@@ -521,7 +649,8 @@ def gerar_video(niveis, caminho_saida):
         adicionar_imagem_fixa(
             processo,
             imagem_intermediaria,
-            DURACAO_INTERMEDIARIA
+            DURACAO_INTERMEDIARIA,
+            etapa="MID RESOLUTION"
         )
 
         print("[4/5] Segunda transição com glitch...")
@@ -530,6 +659,7 @@ def gerar_video(niveis, caminho_saida):
             processo,
             imagem_intermediaria,
             imagem_alta,
+            etapa="MID > HIGH",
             seed=200
         )
 
@@ -538,7 +668,8 @@ def gerar_video(niveis, caminho_saida):
         adicionar_imagem_fixa(
             processo,
             imagem_alta,
-            DURACAO_ALTA
+            DURACAO_ALTA,
+            etapa="HIGH RESOLUTION"
         )
 
     except Exception:
