@@ -140,23 +140,34 @@ def deslocar_sem_repetir(imagem, deslocamento_x=0, deslocamento_y=0):
 # BOOT SEQUENCE
 # ==========================================================
 
+
 def adicionar_boot_sequence(processo, imagem):
     """
-    Cria uma inicialização curta do sistema.
+    Inicializa o sistema partindo do preto.
 
-    A imagem começa escurecida e a barra inferior
-    é preenchida progressivamente.
+    A imagem aparece gradualmente enquanto a barra
+    de inicialização é preenchida.
     """
 
     quantidade_frames = round(DURACAO_BOOT * FPS)
 
     imagem = imagem.convert("RGB")
 
+    # Imagem de referência escurecida.
     base = ImageEnhance.Brightness(
         imagem
     ).enhance(0.30)
 
+    # Tela inicialmente preta.
+    tela_preta = Image.new(
+        "RGB",
+        imagem.size,
+        (0, 0, 0)
+    )
+
     print("Inicializando sistema visual...")
+
+    quadro = tela_preta
 
     for frame_atual in range(quantidade_frames):
 
@@ -164,7 +175,17 @@ def adicionar_boot_sequence(processo, imagem):
             frame_atual + 1
         ) / quantidade_frames
 
-        quadro = base.copy()
+        progresso_suave = suavizar_transicao(
+            progresso
+        )
+
+        # Revela gradualmente a imagem.
+        quadro = Image.blend(
+            tela_preta,
+            base,
+            progresso_suave
+        )
+
         desenho = ImageDraw.Draw(quadro)
 
         intensidade = round(
@@ -184,6 +205,7 @@ def adicionar_boot_sequence(processo, imagem):
             fill=cor_texto
         )
 
+        # Barra inferior de inicialização.
         margem = 30
         largura_barra = LARGURA - 2 * margem
         barra_y = ALTURA - 5
@@ -223,6 +245,7 @@ def adicionar_boot_sequence(processo, imagem):
         )
 
     return quadro
+
 
 
 # ==========================================================
