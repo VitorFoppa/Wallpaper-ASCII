@@ -28,18 +28,21 @@ DURACAO_ALTA = 2.0
 DURACAO_TRANSICAO = 1.2
 DURACAO_BOOT = 1.0
 
-# Duração do encerramento gradual.
 DURACAO_FADE_OUT = 1.5
 
-# Intensidade visual das interferências.
 DESLOCAMENTO_GLITCH = 24
 DESLOCAMENTO_RGB = 5
 
-# Quantidade de linhas de interferência.
 QUANTIDADE_FAIXAS = 9
 
-# Configurações do HUD.
 HUD_ATIVO = True
+
+# Cache de texturas de ruído.
+QUANTIDADE_TEXTURAS_RUIDO = 48
+
+_CACHE_MASCARAS_SCANLINES = {}
+_CACHE_CAMADAS_PRETAS = {}
+_CACHE_RUIDO_DIGITAL = {}
 
 
 # ==========================================================
@@ -68,6 +71,20 @@ FONTE_SECUNDARIA = carregar_fonte(11)
 # FUNÇÕES AUXILIARES
 # ==========================================================
 
+def garantir_rgb(imagem):
+    """
+    Garante que a imagem esteja no modo RGB.
+
+    Evita conversões desnecessárias quando ela já está
+    no formato utilizado pelo FFmpeg.
+    """
+
+    if imagem.mode == "RGB":
+        return imagem
+
+    return imagem.convert("RGB")
+
+
 def limitar(valor, minimo, maximo):
     """Mantém um valor dentro de um intervalo."""
 
@@ -82,10 +99,7 @@ def suavizar_transicao(valor):
 
 def calcular_intensidade_transicao(progresso):
     """
-    Calcula uma intensidade que cresce até o meio
-    da transição e diminui progressivamente no final.
-
-    A curva suavizada evita mudanças bruscas nos efeitos.
+    Calcula a intensidade dos efeitos durante a transição.
     """
 
     progresso = limitar(progresso, 0, 1)
@@ -100,6 +114,8 @@ def deslocar_sem_repetir(imagem, deslocamento_x=0, deslocamento_y=0):
     Desloca uma imagem sem repetir pixels nas bordas.
     As áreas vazias são preenchidas com preto.
     """
+
+    imagem = garantir_rgb(imagem)
 
     largura, altura = imagem.size
 
@@ -140,10 +156,9 @@ def deslocar_sem_repetir(imagem, deslocamento_x=0, deslocamento_y=0):
 # BOOT SEQUENCE
 # ==========================================================
 
-
 def adicionar_boot_sequence(processo, imagem):
     """
-    Inicializa o sistema partindo do preto.
+    Inicializa o sistema visual partindo do preto.
 
     A imagem aparece gradualmente enquanto a barra
     de inicialização é preenchida.
@@ -151,14 +166,12 @@ def adicionar_boot_sequence(processo, imagem):
 
     quantidade_frames = round(DURACAO_BOOT * FPS)
 
-    imagem = imagem.convert("RGB")
+    imagem = garantir_rgb(imagem)
 
-    # Imagem de referência escurecida.
     base = ImageEnhance.Brightness(
         imagem
     ).enhance(0.30)
 
-    # Tela inicialmente preta.
     tela_preta = Image.new(
         "RGB",
         imagem.size,
@@ -179,7 +192,6 @@ def adicionar_boot_sequence(processo, imagem):
             progresso
         )
 
-        # Revela gradualmente a imagem.
         quadro = Image.blend(
             tela_preta,
             base,
@@ -205,7 +217,6 @@ def adicionar_boot_sequence(processo, imagem):
             fill=cor_texto
         )
 
-        # Barra inferior de inicialização.
         margem = 30
         largura_barra = LARGURA - 2 * margem
         barra_y = ALTURA - 5
@@ -247,68 +258,125 @@ def adicionar_boot_sequence(processo, imagem):
     return quadro
 
 
-
 # ==========================================================
-# EFEITOS VISUAIS
+# SCANLINES OTIMIZADAS
 # ==========================================================
 
 def adicionar_scanlines(imagem, intensidade=0.12, espacamento=4):
-    """Aplica linhas CRT discretas durante a animação."""
+    """
+    Aplica linhas CRT discretas.
 
-    resultado = imagem.copy()
+    Reutiliza:
+    - Máscaras de scanlines.
+    - Camada preta da mesma dimensão.
 
-    camada_escura = Image.new(
-        "RGB",
+    Evita reconstruir esses elementos em cada quadro.
+    """
+
+    imagem = garantir_rgb(imagem)
+
+    chave = (
         imagem.size,
-        (0, 0, 0)
+        intensidade,
+        espacamento
     )
 
-    mascara = Image.new(
-        "L",
-        imagem.size,
-        0
-    )
+    mascara = _CACHE_MASCARAS_SCANLINES.get(chave)
 
-    desenho = ImageDraw.Draw(mascara)
+    if mascara is None:
 
-    for y in range(0, imagem.height, espacamento):
-        desenho.line(
-            (0, y, imagem.width, y),
-            fill=round(intensidade * 255),
-            width=1
+        mascara = Image.new(
+            "L",
+            imagem.size,
+            0
         )
 
+        desenho = ImageDraw.Draw(mascara)
+
+        intensidade_mascara = round(
+            intensidade * 255
+        )
+
+        for y in range(0, imagem.height, espacamento):
+
+            desenho.line(
+                (0, y, imagem.width, y),
+                fill=intensidade_mascara,
+                width=1
+            )
+
+        _CACHE_MASCARAS_SCANLINES[chave] = mascara
+
+    # Reutiliza a camada preta.
+    camada_preta = _CACHE_CAMADAS_PRETAS.get(imagem.size)
+
+    if camada_preta is None:
+
+        camada_preta = Image.new(
+            "RGB",
+            imagem.size,
+            (0, 0, 0)
+        )
+
+        _CACHE_CAMADAS_PRETAS[imagem.size] = camada_preta
+
     return Image.composite(
-        camada_escura,
-        resultado,
+        camada_preta,
+        imagem,
         mascara
     )
 
 
+# ==========================================================
+# RUÍDO DIGITAL OTIMIZADO
+# ==========================================================
+
 def aplicar_ruido_digital(imagem, intensidade=0.02):
     """
-    Adiciona ruído digital sutil e variável.
+    Aplica ruído digital utilizando texturas pré-geradas.
 
-    A textura é gerada em resolução reduzida para
-    diminuir o custo de processamento.
+    As texturas são armazenadas em escala de cinza
+    e redimensionadas somente durante a aplicação.
+
+    Isso evita armazenar dezenas de imagens RGB completas
+    na memória.
     """
 
     if intensidade <= 0:
         return imagem
 
-    largura, altura = imagem.size
+    imagem = garantir_rgb(imagem)
 
     tamanho_ruido = (
-        max(1, largura // 2),
-        max(1, altura // 2)
+        max(1, imagem.width // 2),
+        max(1, imagem.height // 2)
     )
 
-    ruido = Image.effect_noise(
-        tamanho_ruido,
-        28
+    chave = (
+        imagem.size,
+        tamanho_ruido
     )
 
-    ruido = ImageOps.autocontrast(ruido)
+    if chave not in _CACHE_RUIDO_DIGITAL:
+
+        texturas = []
+
+        for _ in range(QUANTIDADE_TEXTURAS_RUIDO):
+
+            ruido = Image.effect_noise(
+                tamanho_ruido,
+                28
+            )
+
+            ruido = ImageOps.autocontrast(ruido)
+
+            texturas.append(ruido)
+
+        _CACHE_RUIDO_DIGITAL[chave] = texturas
+
+    texturas = _CACHE_RUIDO_DIGITAL[chave]
+
+    ruido = random.choice(texturas)
 
     ruido = ruido.resize(
         imagem.size,
@@ -330,16 +398,18 @@ def aplicar_ruido_digital(imagem, intensidade=0.02):
 
 def adicionar_hud(imagem, etapa, progresso=1.0, frame=0):
     """
-    HUD minimalista:
-    - Indicador discreto no canto superior esquerdo.
-    - Barra fina de progresso próxima à borda inferior.
+    HUD minimalista.
+
+    Desenha diretamente na imagem recebida para evitar
+    uma cópia desnecessária de toda a imagem.
     """
 
     if not HUD_ATIVO:
         return imagem
 
-    resultado = imagem.copy()
-    desenho = ImageDraw.Draw(resultado)
+    imagem = garantir_rgb(imagem)
+
+    desenho = ImageDraw.Draw(imagem)
 
     margem = 30
 
@@ -388,7 +458,7 @@ def adicionar_hud(imagem, etapa, progresso=1.0, frame=0):
                 fill=(0, 185, 205)
             )
 
-    return resultado
+    return imagem
 
 
 # ==========================================================
@@ -404,6 +474,8 @@ def aplicar_aberracao_animada(imagem, deslocamento):
 
     if deslocamento <= 0:
         return imagem
+
+    imagem = garantir_rgb(imagem)
 
     vermelho, verde, azul = imagem.split()
 
@@ -432,15 +504,14 @@ def aplicar_aberracao_animada(imagem, deslocamento):
 def aplicar_glitch_rgb_colorido(imagem, gerador, intensidade=1.0):
     """
     Cria pequenas faixas de interferência ciano e magenta.
-
-    As faixas são deslocadas horizontalmente e recebem
-    uma tonalidade colorida discreta.
     """
 
     intensidade = limitar(intensidade, 0, 1)
 
     if intensidade <= 0:
         return imagem
+
+    imagem = garantir_rgb(imagem)
 
     largura, altura = imagem.size
     resultado = imagem.copy()
@@ -519,6 +590,8 @@ def aplicar_glitch_horizontal(imagem, gerador, intensidade=1.0):
     if intensidade <= 0:
         return imagem
 
+    imagem = garantir_rgb(imagem)
+
     largura, altura = imagem.size
     resultado = imagem.copy()
 
@@ -575,9 +648,6 @@ def aplicar_glitch_horizontal(imagem, gerador, intensidade=1.0):
 def gerar_fragmentos(largura, altura, gerador, quantidade=65):
     """
     Gera fragmentos com posições, dimensões e momentos fixos.
-
-    Os mesmos fragmentos serão utilizados durante toda
-    a transição, garantindo continuidade visual.
     """
 
     fragmentos = []
@@ -625,9 +695,6 @@ def aplicar_fragmentacao(
 ):
     """
     Reconstrói a imagem com fragmentos orgânicos.
-
-    Os fragmentos aparecem progressivamente e suas
-    posições permanecem constantes durante a transição.
     """
 
     progresso = limitar(progresso, 0, 1)
@@ -664,11 +731,7 @@ def aplicar_fragmentacao(
 def aplicar_flash(imagem, intensidade):
     """Aplica um flash branco de interferência."""
 
-    intensidade = limitar(
-        intensidade,
-        0,
-        1
-    )
+    intensidade = limitar(intensidade, 0, 1)
 
     if intensidade <= 0:
         return imagem
@@ -688,14 +751,15 @@ def aplicar_flash(imagem, intensidade):
 
 def aplicar_linhas_reconstrucao(imagem, progresso, indice_frame):
     """
-    Cria linhas horizontais de reconstrução que percorrem
-    a imagem durante as transições.
+    Cria linhas horizontais de reconstrução digital.
     """
 
     intensidade = calcular_intensidade_transicao(progresso)
 
     if intensidade <= 0:
         return imagem
+
+    imagem = garantir_rgb(imagem)
 
     largura, altura = imagem.size
 
@@ -773,12 +837,10 @@ def criar_frame_transicao(
         progresso_suave
     )
 
-    # Intensidade central dos efeitos.
     intensidade_glitch = calcular_intensidade_transicao(
         progresso
     )
 
-    # Fragmentação orgânica.
     quadro = aplicar_fragmentacao(
         quadro,
         imagem_final,
@@ -786,21 +848,18 @@ def criar_frame_transicao(
         fragmentos
     )
 
-    # Interferência horizontal.
     quadro = aplicar_glitch_horizontal(
         quadro,
         gerador,
         intensidade=intensidade_glitch
     )
 
-    # Interferência RGB colorida.
     quadro = aplicar_glitch_rgb_colorido(
         quadro,
         gerador,
         intensidade=intensidade_glitch
     )
 
-    # Aberração cromática sincronizada.
     deslocamento = round(
         DESLOCAMENTO_RGB * intensidade_glitch
     )
@@ -810,15 +869,12 @@ def criar_frame_transicao(
         deslocamento
     )
 
-    # Linhas de reconstrução digital.
     quadro = aplicar_linhas_reconstrucao(
         quadro,
         progresso,
         indice_frame
     )
 
-    # Flashes concentrados no centro da transição.
-    # A intensidade também varia conforme o progresso.
     if (
         indice_frame % 7 == 0
         and intensidade_glitch > 0.25
@@ -833,8 +889,6 @@ def criar_frame_transicao(
             intensidade=intensidade_flash
         )
 
-    # Queda de luminosidade sincronizada.
-    # O efeito desaparece junto com os glitches.
     if (
         indice_frame % 11 == 0
         and intensidade_glitch > 0.35
@@ -859,15 +913,15 @@ def adicionar_fade_out(processo, imagem):
     """
     Finaliza o wallpaper com um escurecimento gradual.
 
-    A imagem permanece reconhecível no início e desaparece
-    progressivamente até atingir o preto completo.
+    Utiliza uma tabela de luminosidade para evitar criar
+    um objeto ImageEnhance.Brightness em cada quadro.
     """
 
     quantidade_frames = round(
         DURACAO_FADE_OUT * FPS
     )
 
-    imagem = imagem.convert("RGB")
+    imagem = garantir_rgb(imagem)
 
     print("Aplicando encerramento gradual...")
 
@@ -877,12 +931,17 @@ def adicionar_fade_out(processo, imagem):
             frame_atual + 1
         ) / quantidade_frames
 
-        # Curva suave de escurecimento.
         intensidade = 1 - suavizar_transicao(progresso)
 
-        quadro = ImageEnhance.Brightness(
-            imagem
-        ).enhance(intensidade)
+        # Tabela de luminosidade para os canais RGB.
+        tabela = [
+            round(valor * intensidade)
+            for valor in range(256)
+        ]
+
+        quadro = imagem.point(
+            tabela * 3
+        )
 
         processo.stdin.write(
             quadro.tobytes()
@@ -906,7 +965,7 @@ def adicionar_imagem_fixa(
 
     quantidade_frames = round(duracao * FPS)
 
-    imagem = imagem.convert("RGB")
+    imagem = garantir_rgb(imagem)
 
     print(f"  Aplicando HUD: {etapa}")
 
@@ -958,12 +1017,11 @@ def adicionar_transicao(
         DURACAO_TRANSICAO * FPS
     )
 
-    imagem_inicial = imagem_inicial.convert("RGB")
-    imagem_final = imagem_final.convert("RGB")
+    imagem_inicial = garantir_rgb(imagem_inicial)
+    imagem_final = garantir_rgb(imagem_final)
 
     gerador = random.Random(seed)
 
-    # Os fragmentos são definidos uma única vez.
     fragmentos = gerar_fragmentos(
         LARGURA,
         ALTURA,
@@ -1035,9 +1093,9 @@ def gerar_video(niveis, caminho_saida):
             "FFmpeg não encontrado."
         )
 
-    imagem_baixa = niveis["baixa"].convert("RGB")
-    imagem_intermediaria = niveis["intermediaria"].convert("RGB")
-    imagem_alta = niveis["alta"].convert("RGB")
+    imagem_baixa = garantir_rgb(niveis["baixa"])
+    imagem_intermediaria = garantir_rgb(niveis["intermediaria"])
+    imagem_alta = garantir_rgb(niveis["alta"])
 
     imagens = [
         imagem_baixa,
