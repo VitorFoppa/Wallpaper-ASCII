@@ -5,7 +5,17 @@ from pathlib import Path
 from app.processamento.imagem import preparar_imagem
 from app.processamento.ascii import converter_para_ascii
 from app.processamento.pixelizacao import gerar_niveis_pixelizacao
-from app.processamento.efeitos import aplicar_scanlines
+
+from app.processamento.efeitos import (
+    aplicar_glow,
+    aplicar_aberracao_cromatica,
+    aplicar_ghosting,
+    aplicar_distorcao_horizontal,
+    aplicar_vinheta,
+    aplicar_scanlines,
+    aplicar_ruido_digital
+)
+
 from app.animacao.video import gerar_video
 
 
@@ -33,8 +43,9 @@ def main():
 
         imagem = preparar_imagem(caminho_imagem)
 
-        caminho_preparada = pasta_saida / "imagem_preparada.png"
-        imagem.save(caminho_preparada)
+        imagem.save(
+            pasta_saida / "imagem_preparada.png"
+        )
 
         print("Fotografia preparada com sucesso!")
 
@@ -51,7 +62,7 @@ def main():
 
             print(f"Imagem salva: {caminho}")
 
-        # ETAPA 3: Conversão dos níveis para ASCII.
+        # ETAPA 3: Conversão para ASCII colorido.
         print("\n[3/5] Convertendo níveis para ASCII...")
 
         niveis_ascii = {}
@@ -70,26 +81,70 @@ def main():
 
             print(f"ASCII salvo: {caminho}")
 
-        # ETAPA 4: Aplicação das scanlines.
-        print("\n[4/5] Aplicando efeitos CRT...")
+        # ETAPA 4: Aplicação dos efeitos visuais.
+        print("\n[4/5] Aplicando efeitos cyberpunk CRT...")
 
         niveis_com_efeitos = {}
 
         for nome, imagem_ascii in niveis_ascii.items():
 
-            imagem_efeito = aplicar_scanlines(
+            print(f"\nProcessando nível: {nome}")
+
+            # 1. Iluminação neon.
+            imagem_efeito = aplicar_glow(
                 imagem_ascii,
-                espacamento=3,
-                intensidade=0.70
+                raio=5,
+                intensidade=0.55,
+                limite=150
             )
 
-            caminho = pasta_saida / f"ascii_scanlines_{nome}.png"
+            # 2. Separação dos canais RGB.
+            imagem_efeito = aplicar_aberracao_cromatica(
+                imagem_efeito,
+                deslocamento=1
+            )
+
+            # 3. Persistência luminosa.
+            imagem_efeito = aplicar_ghosting(
+                imagem_efeito,
+                deslocamento=2,
+                intensidade=0.18
+            )
+
+            # 4. Interferência horizontal.
+            imagem_efeito = aplicar_distorcao_horizontal(
+                imagem_efeito,
+                deslocamento_maximo=5,
+                altura_faixa=8,
+                probabilidade=0.12
+            )
+
+            # 5. Escurecimento das bordas.
+            imagem_efeito = aplicar_vinheta(
+                imagem_efeito,
+                intensidade=0.35
+            )
+
+            # 6. Linhas horizontais CRT.
+            imagem_efeito = aplicar_scanlines(
+                imagem_efeito,
+                espacamento=3,
+                intensidade=0.28
+            )
+
+            # 7. Ruído digital.
+            imagem_efeito = aplicar_ruido_digital(
+                imagem_efeito,
+                intensidade=0.035
+            )
+
+            caminho = pasta_saida / f"ascii_crt_{nome}.png"
 
             imagem_efeito.save(caminho)
 
             niveis_com_efeitos[nome] = imagem_efeito
 
-            print(f"Imagem com efeitos salva: {caminho}")
+            print(f"Imagem CRT salva: {caminho}")
 
         # ETAPA 5: Geração da animação.
         print("\n[5/5] Gerando animação...")

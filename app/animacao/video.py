@@ -1,65 +1,451 @@
 
+import random
 import shutil
 import subprocess
 from pathlib import Path
 
-from PIL import Image
+from PIL import (
+    Image,
+    ImageChops,
+    ImageDraw,
+    ImageEnhance
+)
 
 
-# Configurações do vídeo.
+# ==========================================================
+# CONFIGURAÇÕES DO VÍDEO
+# ==========================================================
+
 LARGURA = 1366
 ALTURA = 768
 FPS = 24
 
-# Duração dos estágios.
 DURACAO_BAIXA = 1.5
 DURACAO_INTERMEDIARIA = 0.5
 DURACAO_ALTA = 2.0
 DURACAO_TRANSICAO = 1.2
 
+# Intensidade visual das interferências.
+DESLOCAMENTO_GLITCH = 24
+DESLOCAMENTO_RGB = 5
+
+# Quantidade de linhas de interferência.
+QUANTIDADE_FAIXAS = 9
+
+
+# ==========================================================
+# FUNÇÕES AUXILIARES
+# ==========================================================
+
+def limitar(valor, minimo, maximo):
+    """Mantém um valor dentro de um intervalo."""
+
+    return max(minimo, min(valor, maximo))
+
 
 def suavizar_transicao(valor):
     """Suaviza o início e o fim da transição."""
+
     return valor * valor * (3 - 2 * valor)
 
 
+def deslocar_sem_repetir(imagem, deslocamento_x=0, deslocamento_y=0):
+    """
+    Desloca uma imagem sem repetir pixels nas bordas.
+    As áreas vazias são preenchidas com preto.
+    """
+
+    largura, altura = imagem.size
+
+    resultado = Image.new(
+        "RGB",
+        imagem.size,
+        (0, 0, 0)
+    )
+
+    origem_x = max(0, -deslocamento_x)
+    origem_y = max(0, -deslocamento_y)
+
+    destino_x = max(0, deslocamento_x)
+    destino_y = max(0, deslocamento_y)
+
+    largura_copia = largura - abs(deslocamento_x)
+    altura_copia = altura - abs(deslocamento_y)
+
+    if largura_copia <= 0 or altura_copia <= 0:
+        return resultado
+
+    regiao = imagem.crop((
+        origem_x,
+        origem_y,
+        origem_x + largura_copia,
+        origem_y + altura_copia
+    ))
+
+    resultado.paste(
+        regiao,
+        (destino_x, destino_y)
+    )
+
+    return resultado
+
+
+def adicionar_scanlines(imagem, intensidade=0.12, espacamento=4):
+    """
+    Aplica linhas CRT discretas durante a animação.
+    """
+
+    resultado = imagem.copy()
+
+    camada_escura = Image.new(
+        "RGB",
+        imagem.size,
+        (0, 0, 0)
+    )
+
+    mascara = Image.new(
+        "L",
+        imagem.size,
+        0
+    )
+
+    desenho = ImageDraw.Draw(mascara)
+
+    for y in range(0, imagem.height, espacamento):
+        desenho.line(
+            (0, y, imagem.width, y),
+            fill=round(intensidade * 255),
+            width=1
+        )
+
+    return Image.composite(
+        camada_escura,
+        resultado,
+        mascara
+    )
+
+
+# ==========================================================
+# EFEITOS ANIMADOS
+# ==========================================================
+
+def aplicar_aberracao_animada(imagem, deslocamento):
+    """
+    Anima a separação dos canais RGB.
+
+    O vermelho e o azul são deslocados em direções opostas.
+    """
+
+    if deslocamento <= 0:
+        return imagem
+
+    vermelho, verde, azul = imagem.split()
+
+    vermelho = vermelho.transform(
+        vermelho.size,
+        Image.Transform.AFFINE,
+        (1, 0, -deslocamento, 0, 1, 0),
+        resample=Image.Resampling.BICUBIC,
+        fillcolor=0
+    )
+
+    azul = azul.transform(
+        azul.size,
+        Image.Transform.AFFINE,
+        (1, 0, deslocamento, 0, 1, 0),
+        resample=Image.Resampling.BICUBIC,
+        fillcolor=0
+    )
+
+    return Image.merge(
+        "RGB",
+        (vermelho, verde, azul)
+    )
+
+
+def aplicar_glitch_horizontal(imagem, gerador, intensidade=1.0):
+    """
+    Cria interferências horizontais aleatórias.
+
+    Cada faixa recebe um deslocamento diferente.
+    """
+
+    largura, altura = imagem.size
+
+    resultado = imagem.copy()
+
+    quantidade = max(
+        1,
+        round(QUANTIDADE_FAIXAS * intensidade)
+    )
+
+    for _ in range(quantidade):
+
+        altura_faixa = gerador.randint(3, 22)
+
+        y = gerador.randint(
+            0,
+            max(0, altura - altura_faixa)
+        )
+
+        deslocamento = gerador.randint(
+            -DESLOCAMENTO_GLITCH,
+            DESLOCAMENTO_GLITCH
+        )
+
+        faixa = imagem.crop((
+            0,
+            y,
+            largura,
+            y + altura_faixa
+        ))
+
+        faixa = deslocar_sem_repetir(
+            faixa,
+            deslocamento_x=deslocamento
+        )
+
+        resultado.paste(
+            faixa,
+            (0, y)
+        )
+
+    return resultado
+
+
+def aplicar_fragmentacao(imagem, destino, progresso, gerador):
+    """
+    Alterna blocos da imagem inicial e final.
+
+    Durante a transição, a imagem de destino aparece
+    em fragmentos que aumentam progressivamente.
+    """
+
+    largura, altura = imagem.size
+
+    resultado = imagem.copy()
+
+    tamanho_bloco = 48
+
+    quantidade_colunas = (largura + tamanho_bloco - 1) // tamanho_bloco
+    quantidade_linhas = (altura + tamanho_bloco - 1) // tamanho_bloco
+
+    for linha in range(quantidade_linhas):
+
+        for coluna in range(quantidade_colunas):
+
+            x = coluna * tamanho_bloco
+            y = linha * tamanho_bloco
+
+            x2 = min(x + tamanho_bloco, largura)
+            y2 = min(y + tamanho_bloco, altura)
+
+            # A probabilidade de reconstrução aumenta
+            # conforme a transição avança.
+            probabilidade = limitar(
+                progresso + gerador.uniform(-0.25, 0.25),
+                0,
+                1
+            )
+
+            if gerador.random() < probabilidade:
+
+                bloco = destino.crop((
+                    x,
+                    y,
+                    x2,
+                    y2
+                ))
+
+                resultado.paste(
+                    bloco,
+                    (x, y)
+                )
+
+    return resultado
+
+
+def aplicar_flash(imagem, intensidade):
+    """
+    Aplica um flash branco de interferência.
+    """
+
+    intensidade = limitar(
+        intensidade,
+        0,
+        1
+    )
+
+    if intensidade <= 0:
+        return imagem
+
+    branco = Image.new(
+        "RGB",
+        imagem.size,
+        (255, 255, 255)
+    )
+
+    return Image.blend(
+        imagem,
+        branco,
+        intensidade
+    )
+
+
+def criar_frame_transicao(
+    imagem_inicial,
+    imagem_final,
+    progresso,
+    indice_frame,
+    gerador
+):
+    """
+    Cria um quadro individual da transição cyberpunk.
+    """
+
+    progresso_suave = suavizar_transicao(progresso)
+
+    # Base da transição.
+    quadro = Image.blend(
+        imagem_inicial,
+        imagem_final,
+        progresso_suave
+    )
+
+    # Reconstrução fragmentada.
+    quadro = aplicar_fragmentacao(
+        quadro,
+        imagem_final,
+        progresso_suave,
+        gerador
+    )
+
+    # Interferências horizontais.
+    intensidade_glitch = 1.0 - abs(
+        progresso - 0.5
+    )
+
+    quadro = aplicar_glitch_horizontal(
+        quadro,
+        gerador,
+        intensidade=intensidade_glitch
+    )
+
+    # Separação RGB mais intensa no meio da transição.
+    intensidade_rgb = 1.0 - abs(
+        progresso - 0.5
+    )
+
+    deslocamento = round(
+        DESLOCAMENTO_RGB * intensidade_rgb
+    )
+
+    quadro = aplicar_aberracao_animada(
+        quadro,
+        deslocamento
+    )
+
+    # Pequenos flashes durante a interferência.
+    if indice_frame % 7 == 0:
+        quadro = aplicar_flash(
+            quadro,
+            intensidade=0.16
+        )
+
+    # Escurecimento momentâneo de alguns quadros.
+    if indice_frame % 11 == 0:
+        quadro = ImageEnhance.Brightness(
+            quadro
+        ).enhance(0.65)
+
+    return quadro
+
+
+# ==========================================================
+# GERAÇÃO DOS FRAMES
+# ==========================================================
+
 def adicionar_imagem_fixa(processo, imagem, duracao):
-    """Mantém uma imagem durante determinado período."""
+    """
+    Mantém a imagem durante determinado período,
+    com uma textura CRT discreta.
+    """
 
     quantidade_frames = round(duracao * FPS)
-    frame = imagem.convert("RGB").tobytes()
+
+    imagem = imagem.convert("RGB")
+
+    frame = adicionar_scanlines(
+        imagem,
+        intensidade=0.10,
+        espacamento=4
+    ).tobytes()
 
     for _ in range(quantidade_frames):
         processo.stdin.write(frame)
 
 
-def adicionar_transicao(processo, imagem_inicial, imagem_final):
-    """Cria uma transição suave entre duas imagens."""
+def adicionar_transicao(
+    processo,
+    imagem_inicial,
+    imagem_final,
+    seed=42
+):
+    """
+    Cria uma transição cyberpunk com fragmentação,
+    glitch horizontal, aberração RGB e flashes.
+    """
 
-    quantidade_frames = round(DURACAO_TRANSICAO * FPS)
+    quantidade_frames = round(
+        DURACAO_TRANSICAO * FPS
+    )
 
     imagem_inicial = imagem_inicial.convert("RGB")
     imagem_final = imagem_final.convert("RGB")
 
-    for frame_atual in range(1, quantidade_frames + 1):
+    gerador = random.Random(seed)
 
-        progresso = frame_atual / quantidade_frames
-        progresso = suavizar_transicao(progresso)
+    print("  Gerando interferências e fragmentação...")
 
-        imagem_frame = Image.blend(
+    for frame_atual in range(quantidade_frames):
+
+        progresso = (
+            frame_atual + 1
+        ) / quantidade_frames
+
+        imagem_frame = criar_frame_transicao(
             imagem_inicial,
             imagem_final,
-            progresso
+            progresso,
+            frame_atual,
+            gerador
         )
 
-        processo.stdin.write(imagem_frame.tobytes())
+        imagem_frame = adicionar_scanlines(
+            imagem_frame,
+            intensidade=0.12,
+            espacamento=4
+        )
 
+        processo.stdin.write(
+            imagem_frame.tobytes()
+        )
+
+
+# ==========================================================
+# GERAÇÃO DO VÍDEO
+# ==========================================================
 
 def gerar_video(niveis, caminho_saida):
-    """Gera o vídeo com progressão de resolução ASCII."""
+    """
+    Gera o wallpaper ASCII com progressão de resolução
+    e transições animadas de estilo cyberpunk.
+    """
 
     if shutil.which("ffmpeg") is None:
-        raise FileNotFoundError("FFmpeg não encontrado.")
+        raise FileNotFoundError(
+            "FFmpeg não encontrado."
+        )
 
     imagem_baixa = niveis["baixa"].convert("RGB")
     imagem_intermediaria = niveis["intermediaria"].convert("RGB")
@@ -72,13 +458,18 @@ def gerar_video(niveis, caminho_saida):
     ]
 
     for imagem in imagens:
+
         if imagem.size != (LARGURA, ALTURA):
             raise ValueError(
                 f"Dimensão incorreta: {imagem.size}"
             )
 
     caminho_saida = Path(caminho_saida)
-    caminho_saida.parent.mkdir(parents=True, exist_ok=True)
+
+    caminho_saida.parent.mkdir(
+        parents=True,
+        exist_ok=True
+    )
 
     comando = [
         "ffmpeg",
@@ -98,7 +489,7 @@ def gerar_video(niveis, caminho_saida):
         str(caminho_saida)
     ]
 
-    print("\nIniciando renderização...")
+    print("\nIniciando renderização cyberpunk...")
 
     processo = subprocess.Popen(
         comando,
@@ -107,47 +498,70 @@ def gerar_video(niveis, caminho_saida):
     )
 
     try:
-        print("[1/5] Baixa resolução...")
+
+        print("[1/5] Imagem em baixa resolução...")
+
         adicionar_imagem_fixa(
-            processo, imagem_baixa, DURACAO_BAIXA
+            processo,
+            imagem_baixa,
+            DURACAO_BAIXA
         )
 
-        print("[2/5] Transição intermediária...")
+        print("[2/5] Transição com glitch...")
+
         adicionar_transicao(
-            processo, imagem_baixa, imagem_intermediaria
+            processo,
+            imagem_baixa,
+            imagem_intermediaria,
+            seed=100
         )
 
-        print("[3/5] Intermediária...")
+        print("[3/5] Imagem em resolução intermediária...")
+
         adicionar_imagem_fixa(
-            processo, imagem_intermediaria, DURACAO_INTERMEDIARIA
+            processo,
+            imagem_intermediaria,
+            DURACAO_INTERMEDIARIA
         )
 
-        print("[4/5] Transição alta...")
+        print("[4/5] Segunda transição com glitch...")
+
         adicionar_transicao(
-            processo, imagem_intermediaria, imagem_alta
+            processo,
+            imagem_intermediaria,
+            imagem_alta,
+            seed=200
         )
 
-        print("[5/5] Alta resolução...")
+        print("[5/5] Imagem em alta resolução...")
+
         adicionar_imagem_fixa(
-            processo, imagem_alta, DURACAO_ALTA
+            processo,
+            imagem_alta,
+            DURACAO_ALTA
         )
 
     except Exception:
+
         processo.kill()
         processo.wait()
         raise
 
     finally:
+
         if processo.stdin and not processo.stdin.closed:
             processo.stdin.close()
 
     erro = processo.stderr.read().decode(
-        "utf-8", errors="replace"
+        "utf-8",
+        errors="replace"
     )
 
     codigo_saida = processo.wait()
 
     if codigo_saida != 0:
-        raise RuntimeError(f"Erro do FFmpeg:\n{erro}")
+        raise RuntimeError(
+            f"Erro do FFmpeg:\n{erro}"
+        )
 
-    print(f"Vídeo gerado: {caminho_saida}")
+    print(f"\nVídeo gerado: {caminho_saida}")
