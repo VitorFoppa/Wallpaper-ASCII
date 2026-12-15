@@ -7,12 +7,12 @@ from pathlib import Path
 
 from PIL import (
     Image,
-    ImageChops,
     ImageDraw,
     ImageEnhance,
     ImageFont,
     ImageOps
 )
+
 
 # ==========================================================
 # CONFIGURAÇÕES DO VÍDEO
@@ -26,6 +26,7 @@ DURACAO_BAIXA = 1.5
 DURACAO_INTERMEDIARIA = 0.5
 DURACAO_ALTA = 2.0
 DURACAO_TRANSICAO = 1.2
+DURACAO_BOOT = 1.0
 
 # Intensidade visual das interferências.
 DESLOCAMENTO_GLITCH = 24
@@ -36,14 +37,6 @@ QUANTIDADE_FAIXAS = 9
 
 # Configurações do HUD.
 HUD_ATIVO = True
-HUD_MARGEM = 32
-
-COR_CIANO = (0, 230, 255)
-COR_MAGENTA = (255, 35, 180)
-COR_TEXTO = (170, 225, 235)
-COR_SECUNDARIA = (90, 145, 160)
-
-DURACAO_BOOT = 1.0
 
 
 # ==========================================================
@@ -65,7 +58,6 @@ def carregar_fonte(tamanho):
     return ImageFont.load_default()
 
 
-FONTE_PRINCIPAL = carregar_fonte(15)
 FONTE_SECUNDARIA = carregar_fonte(11)
 
 
@@ -126,6 +118,10 @@ def deslocar_sem_repetir(imagem, deslocamento_x=0, deslocamento_y=0):
     return resultado
 
 
+# ==========================================================
+# BOOT SEQUENCE
+# ==========================================================
+
 def adicionar_boot_sequence(processo, imagem):
     """
     Cria uma inicialização curta do sistema.
@@ -138,7 +134,6 @@ def adicionar_boot_sequence(processo, imagem):
 
     imagem = imagem.convert("RGB")
 
-    # Base escurecida para simular a inicialização.
     base = ImageEnhance.Brightness(
         imagem
     ).enhance(0.30)
@@ -154,7 +149,6 @@ def adicionar_boot_sequence(processo, imagem):
         quadro = base.copy()
         desenho = ImageDraw.Draw(quadro)
 
-        # Intensidade gradual do texto.
         intensidade = round(
             90 + 90 * progresso
         )
@@ -165,7 +159,6 @@ def adicionar_boot_sequence(processo, imagem):
             min(255, intensidade + 35)
         )
 
-        # Identificação discreta.
         desenho.text(
             (30, 30),
             "SYSTEM INITIALIZING",
@@ -173,7 +166,6 @@ def adicionar_boot_sequence(processo, imagem):
             fill=cor_texto
         )
 
-        # Pequena barra inferior.
         margem = 30
         largura_barra = LARGURA - 2 * margem
         barra_y = ALTURA - 5
@@ -202,7 +194,6 @@ def adicionar_boot_sequence(processo, imagem):
             fill=(0, 185, 205)
         )
 
-        # Textura CRT discreta.
         quadro = adicionar_scanlines(
             quadro,
             intensidade=0.08,
@@ -212,8 +203,12 @@ def adicionar_boot_sequence(processo, imagem):
         processo.stdin.write(
             quadro.tobytes()
         )
+    return quadro
 
 
+# ==========================================================
+# EFEITOS VISUAIS
+# ==========================================================
 
 def adicionar_scanlines(imagem, intensidade=0.12, espacamento=4):
     """Aplica linhas CRT discretas durante a animação."""
@@ -254,9 +249,6 @@ def aplicar_ruido_digital(imagem, intensidade=0.02):
 
     A textura é gerada em resolução reduzida para
     diminuir o custo de processamento.
-
-    A intensidade controla quanto o ruído interfere
-    nas cores originais da imagem.
     """
 
     if intensidade <= 0:
@@ -264,7 +256,6 @@ def aplicar_ruido_digital(imagem, intensidade=0.02):
 
     largura, altura = imagem.size
 
-    # Reduz a resolução da textura para economizar memória.
     tamanho_ruido = (
         max(1, largura // 2),
         max(1, altura // 2)
@@ -275,10 +266,8 @@ def aplicar_ruido_digital(imagem, intensidade=0.02):
         28
     )
 
-    # Normaliza a distribuição dos tons.
     ruido = ImageOps.autocontrast(ruido)
 
-    # Amplia a textura até a resolução do vídeo.
     ruido = ruido.resize(
         imagem.size,
         Image.Resampling.NEAREST
@@ -293,11 +282,9 @@ def aplicar_ruido_digital(imagem, intensidade=0.02):
     )
 
 
-
 # ==========================================================
 # HUD CYBERPUNK
 # ==========================================================
-
 
 def adicionar_hud(imagem, etapa, progresso=1.0, frame=0):
     """
@@ -314,10 +301,6 @@ def adicionar_hud(imagem, etapa, progresso=1.0, frame=0):
 
     margem = 30
 
-    # ------------------------------------------------------
-    # INDICADOR DE SISTEMA
-    # ------------------------------------------------------
-
     desenho.ellipse(
         (margem, margem, margem + 5, margem + 5),
         fill=(0, 180, 195)
@@ -330,21 +313,13 @@ def adicionar_hud(imagem, etapa, progresso=1.0, frame=0):
         fill=(105, 155, 165)
     )
 
-    # ------------------------------------------------------
-    # BARRA DE PROGRESSO
-    # ------------------------------------------------------
-
-    # Aparece somente durante as transições.
     if ">" in etapa:
 
         progresso = limitar(progresso, 0, 1)
 
         largura_barra = LARGURA - (2 * margem)
-
-        # Posição próxima à borda inferior.
         barra_y = ALTURA - 5
 
-        # Fundo quase imperceptível.
         desenho.rectangle(
             (
                 margem,
@@ -372,7 +347,6 @@ def adicionar_hud(imagem, etapa, progresso=1.0, frame=0):
             )
 
     return resultado
-
 
 
 # ==========================================================
@@ -413,11 +387,92 @@ def aplicar_aberracao_animada(imagem, deslocamento):
     )
 
 
+def aplicar_glitch_rgb_colorido(imagem, gerador, intensidade=1.0):
+    """
+    Cria pequenas faixas de interferência ciano e magenta.
+
+    As faixas são deslocadas horizontalmente e recebem
+    uma tonalidade colorida discreta.
+    """
+
+    intensidade = limitar(intensidade, 0, 1)
+
+    if intensidade <= 0:
+        return imagem
+
+    largura, altura = imagem.size
+    resultado = imagem.copy()
+
+    quantidade = max(
+        1,
+        round(5 * intensidade)
+    )
+
+    cores = [
+        (0, 220, 255),
+        (255, 35, 180)
+    ]
+
+    for indice in range(quantidade):
+
+        altura_faixa = gerador.randint(2, 7)
+
+        y = gerador.randint(
+            0,
+            max(0, altura - altura_faixa)
+        )
+
+        deslocamento = gerador.randint(
+            3,
+            max(3, round(14 * intensidade))
+        )
+
+        if gerador.random() < 0.5:
+            deslocamento *= -1
+
+        faixa = imagem.crop((
+            0,
+            y,
+            largura,
+            y + altura_faixa
+        ))
+
+        faixa = deslocar_sem_repetir(
+            faixa,
+            deslocamento_x=deslocamento
+        )
+
+        cor = cores[indice % len(cores)]
+
+        camada_colorida = Image.new(
+            "RGB",
+            faixa.size,
+            cor
+        )
+
+        faixa = Image.blend(
+            faixa,
+            camada_colorida,
+            0.12 * intensidade
+        )
+
+        resultado.paste(
+            faixa,
+            (0, y)
+        )
+
+    return resultado
+
+
 def aplicar_glitch_horizontal(imagem, gerador, intensidade=1.0):
     """Cria interferências horizontais aleatórias."""
 
-    largura, altura = imagem.size
+    intensidade = limitar(intensidade, 0, 1)
 
+    if intensidade <= 0:
+        return imagem
+
+    largura, altura = imagem.size
     resultado = imagem.copy()
 
     quantidade = max(
@@ -459,57 +514,95 @@ def aplicar_glitch_horizontal(imagem, gerador, intensidade=1.0):
     return resultado
 
 
-def aplicar_fragmentacao(imagem, destino, progresso, gerador):
+# ==========================================================
+# FRAGMENTAÇÃO ORGÂNICA
+# ==========================================================
+
+def gerar_fragmentos(largura, altura, gerador, quantidade=65):
     """
-    Alterna blocos da imagem inicial e final.
+    Gera fragmentos com posições, dimensões e momentos fixos.
 
-    Durante a transição, a imagem de destino aparece
-    em fragmentos que aumentam progressivamente.
+    Os mesmos fragmentos serão utilizados durante toda
+    a transição, garantindo continuidade visual.
     """
 
-    largura, altura = imagem.size
+    fragmentos = []
 
-    resultado = imagem.copy()
+    for _ in range(quantidade):
 
-    tamanho_bloco = 48
+        largura_fragmento = gerador.randint(
+            25,
+            min(115, largura)
+        )
 
-    quantidade_colunas = (
-        largura + tamanho_bloco - 1
-    ) // tamanho_bloco
+        altura_fragmento = gerador.randint(
+            12,
+            min(75, altura)
+        )
 
-    quantidade_linhas = (
-        altura + tamanho_bloco - 1
-    ) // tamanho_bloco
+        x = gerador.randint(
+            0,
+            largura - largura_fragmento
+        )
 
-    for linha in range(quantidade_linhas):
+        y = gerador.randint(
+            0,
+            altura - altura_fragmento
+        )
 
-        for coluna in range(quantidade_colunas):
+        momento = gerador.uniform(0.05, 0.95)
 
-            x = coluna * tamanho_bloco
-            y = linha * tamanho_bloco
+        fragmentos.append((
+            x,
+            y,
+            largura_fragmento,
+            altura_fragmento,
+            momento
+        ))
 
-            x2 = min(x + tamanho_bloco, largura)
-            y2 = min(y + tamanho_bloco, altura)
+    return fragmentos
 
-            probabilidade = limitar(
-                progresso + gerador.uniform(-0.25, 0.25),
-                0,
-                1
+
+def aplicar_fragmentacao(
+    imagem_inicial,
+    imagem_final,
+    progresso,
+    fragmentos
+):
+    """
+    Reconstrói a imagem com fragmentos orgânicos.
+
+    As posições e os momentos de aparição permanecem
+    constantes durante toda a transição.
+    """
+
+    progresso = limitar(progresso, 0, 1)
+
+    if progresso <= 0:
+        return imagem_inicial.copy()
+
+    if progresso >= 1:
+        return imagem_final.copy()
+
+    resultado = imagem_inicial.copy()
+
+    for x, y, largura, altura, momento in fragmentos:
+
+        if progresso >= momento:
+
+            area = (
+                x,
+                y,
+                x + largura,
+                y + altura
             )
 
-            if gerador.random() < probabilidade:
+            fragmento = imagem_final.crop(area)
 
-                bloco = destino.crop((
-                    x,
-                    y,
-                    x2,
-                    y2
-                ))
-
-                resultado.paste(
-                    bloco,
-                    (x, y)
-                )
+            resultado.paste(
+                fragmento,
+                (x, y)
+            )
 
     return resultado
 
@@ -539,12 +632,93 @@ def aplicar_flash(imagem, intensidade):
     )
 
 
+def aplicar_linhas_reconstrucao(imagem, progresso, indice_frame):
+    """
+    Cria linhas horizontais de reconstrução que percorrem
+    a imagem durante as transições.
+
+    Utiliza ciano e magenta com transparência para não
+    esconder os detalhes da imagem ASCII.
+    """
+
+    intensidade = max(
+        0,
+        1 - abs(2 * progresso - 1)
+    )
+
+    if intensidade <= 0:
+        return imagem
+
+    largura, altura = imagem.size
+
+    # Camada transparente para desenhar as interferências.
+    camada = Image.new(
+        "RGBA",
+        imagem.size,
+        (0, 0, 0, 0)
+    )
+
+    desenho = ImageDraw.Draw(camada)
+
+    # Linha principal que percorre verticalmente a imagem.
+    posicao_y = (indice_frame * 31) % altura
+
+    transparencia = round(75 * intensidade)
+
+    desenho.line(
+        (0, posicao_y, largura, posicao_y),
+        fill=(0, 220, 255, transparencia),
+        width=1
+    )
+
+    # Pequenos segmentos secundários.
+    deslocamento = (indice_frame * 13) % largura
+
+    desenho.line(
+        (
+            deslocamento,
+            (posicao_y + 9) % altura,
+            min(largura, deslocamento + 180),
+            (posicao_y + 9) % altura
+        ),
+        fill=(255, 35, 180, round(55 * intensidade)),
+        width=1
+    )
+
+    desenho.line(
+        (
+            max(0, deslocamento - 220),
+            (posicao_y - 12) % altura,
+            deslocamento,
+            (posicao_y - 12) % altura
+        ),
+        fill=(0, 220, 255, round(45 * intensidade)),
+        width=1
+    )
+
+    # Combina as linhas com a imagem original.
+    base = imagem.convert("RGBA")
+
+    resultado = Image.alpha_composite(
+        base,
+        camada
+    )
+
+    return resultado.convert("RGB")
+
+
+
+# ==========================================================
+# COMPOSIÇÃO DOS QUADROS DE TRANSIÇÃO
+# ==========================================================
+
 def criar_frame_transicao(
     imagem_inicial,
     imagem_final,
     progresso,
     indice_frame,
-    gerador
+    gerador,
+    fragmentos
 ):
     """Cria um quadro individual da transição cyberpunk."""
 
@@ -556,23 +730,35 @@ def criar_frame_transicao(
         progresso_suave
     )
 
+    # Fragmentação orgânica.
     quadro = aplicar_fragmentacao(
         quadro,
         imagem_final,
         progresso_suave,
-        gerador
+        fragmentos
     )
 
-    intensidade_glitch = 1.0 - abs(
-        progresso - 0.5
+    # Intensidade dos glitches concentrada no meio.
+    intensidade_glitch = max(
+        0,
+        1 - abs(2 * progresso - 1)
     )
 
+    # Interferência horizontal.
     quadro = aplicar_glitch_horizontal(
         quadro,
         gerador,
         intensidade=intensidade_glitch
     )
 
+    # Interferência RGB colorida.
+    quadro = aplicar_glitch_rgb_colorido(
+        quadro,
+        gerador,
+        intensidade=intensidade_glitch
+    )
+
+    # Aberração cromática.
     intensidade_rgb = 1.0 - abs(
         progresso - 0.5
     )
@@ -586,12 +772,21 @@ def criar_frame_transicao(
         deslocamento
     )
 
+    # Linhas de reconstrução digital.
+    quadro = aplicar_linhas_reconstrucao(
+        quadro,
+        progresso,
+        indice_frame
+    )
+
+    # Flashes ocasionais.
     if indice_frame % 7 == 0:
         quadro = aplicar_flash(
             quadro,
             intensidade=0.16
         )
 
+    # Pequena queda de luminosidade.
     if indice_frame % 11 == 0:
         quadro = ImageEnhance.Brightness(
             quadro
@@ -629,7 +824,6 @@ def adicionar_imagem_fixa(
             espacamento=4
         )
 
-        # Ruído digital quase imperceptível.
         intensidade_ruido = (
             0.006
             + 0.004 * (
@@ -675,6 +869,14 @@ def adicionar_transicao(
 
     gerador = random.Random(seed)
 
+    # Os fragmentos são definidos uma única vez.
+    fragmentos = gerar_fragmentos(
+        LARGURA,
+        ALTURA,
+        gerador,
+        quantidade=65
+    )
+
     print("  Gerando interferências e fragmentação...")
 
     for frame_atual in range(quantidade_frames):
@@ -688,7 +890,8 @@ def adicionar_transicao(
             imagem_final,
             progresso,
             frame_atual,
-            gerador
+            gerador,
+            fragmentos
         )
 
         imagem_frame = adicionar_scanlines(
@@ -697,7 +900,6 @@ def adicionar_transicao(
             espacamento=4
         )
 
-        # Ruído aumenta conforme a interferência da transição.
         intensidade_ruido = (
             0.012
             + 0.018 * (
@@ -789,14 +991,24 @@ def gerar_video(niveis, caminho_saida):
 
     try:
 
-        print("[1/6] Inicialização do sistema...")
+        print("[1/7] Inicialização do sistema...")
 
-        adicionar_boot_sequence(
+        quadro_boot = adicionar_boot_sequence(
             processo,
             imagem_baixa
         )
 
-        print("[2/6] Imagem em baixa resolução...")
+        print("[2/7] Transição: BOOT > LOW...")
+
+        adicionar_transicao(
+            processo,
+            quadro_boot,
+            imagem_baixa,
+            etapa="BOOT > LOW",
+            seed=50
+        )
+
+        print("[3/7] Imagem em baixa resolução...")
 
         adicionar_imagem_fixa(
             processo,
@@ -805,7 +1017,7 @@ def gerar_video(niveis, caminho_saida):
             etapa="LOW RESOLUTION"
         )
 
-        print("[3/6] Transição com glitch...")
+        print("[4/7] Transição com glitch...")
 
         adicionar_transicao(
             processo,
@@ -815,7 +1027,7 @@ def gerar_video(niveis, caminho_saida):
             seed=100
         )
 
-        print("[4/6] Imagem em resolução intermediária...")
+        print("[5/7] Imagem em resolução intermediária...")
 
         adicionar_imagem_fixa(
             processo,
@@ -824,7 +1036,7 @@ def gerar_video(niveis, caminho_saida):
             etapa="MID RESOLUTION"
         )
 
-        print("[5/6] Segunda transição com glitch...")
+        print("[6/7] Segunda transição com glitch...")
 
         adicionar_transicao(
             processo,
@@ -834,7 +1046,7 @@ def gerar_video(niveis, caminho_saida):
             seed=200
         )
 
-        print("[6/6] Imagem em alta resolução...")
+        print("[7/7] Imagem em alta resolução...")
 
         adicionar_imagem_fixa(
             processo,
