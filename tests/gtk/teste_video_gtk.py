@@ -16,7 +16,7 @@ from gi.repository import Gtk, Gst, Gdk
 # CONFIGURAÇÕES
 # ==========================================================
 
-CAMINHO_VIDEO = Path(__file__).parent / "output" / "wallpaper_ascii.mp4"
+CAMINHO_VIDEO = Path(__file__).resolve().parents[2] / "output" / "wallpaper_ascii.mp4"
 
 # Inicializa o GStreamer
 Gst.init(None)
